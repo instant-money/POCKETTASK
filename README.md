@@ -1,0 +1,67 @@
+# Pocket Task
+
+A mobile-friendly lead registration site + secure staff dashboard for Pocket Task.
+This is a Netlify-ready full-stack source project, not a live deployment. No customer records or actual credentials are included.
+
+## Customer flow
+1. Enter full name and email and consent to registration/follow-up.
+2. Server selects an active receptionist by least-recently-assigned round-robin and stores the customer record.
+3. A cryptographically random, database-unique code (e.g. PT-2FC61A9D3B0E) appears with name, email and assigned Telegram username.
+4. After four seconds the browser opens the assigned representative's Telegram conversation. The customer can copy the code or cancel the redirect. The deep link pre-fills the code; the customer must send the message themselves. No email address is included in the Telegram link.
+
+## Roles
+- Super administrator: customer records, search and paid/unpaid filtering; staff creation, password reset, disable/enable, Telegram username changes; overall paid/unpaid and total INR collected; per-agent assignments, paid assignments and amounts actually marked paid by that agent; last 50 payment change events. Super admin can verify any code and update its payment.
+- Receptionist: sign in with email and password, verify only codes already assigned to their account, see the verified customer's information and mark paid/unpaid with an INR amount. They cannot view a customer directory, manage staff, or see other agents' customers.
+- Staff sign-in is available via the three dots in the top-right corner, or /#admin. A hidden shortcut is not security; server-side authorization protects the APIs.
+
+Payment values are manual records, not a payment gateway or confirmation of bank transfer. Marking unpaid clears the current recorded amount; update history retains previous values.
+
+## Deploy using GitHub, Supabase & Netlify
+
+1. Extract the source and push these files to the intended GitHub repository. Never commit credentials or real customer data. The included .gitignore excludes local env files and dependencies.
+2. Create or select a Supabase PostgreSQL project. Confirm the plan and quota first. In Supabase SQL Editor, apply `supabase/migrations/20261221000100_create_pocket_task.sql` to the intended fresh database. It creates the private `pocket_task` schema, enables RLS on all app tables, and removes browser API roles' access. The browser never connects directly to Supabase.
+3. In Supabase Dashboard click Connect. Select the shared transaction pooler connection string (port 6543), use the actual database password privately, and enable validated TLS (see Supabase's SSL documentation). The backend uses parameterized, unnamed PostgreSQL queries and transactions. No service-role key or publishable key is required in client JavaScript.
+4. Connect your GitHub repository to the intended Netlify project via Import from Git. `netlify.toml` sets the public directory and functions path; no frontend build step is required.
+5. In the Netlify environment variables panel, configure these for the server:
+   - DATABASE_URL — Supabase PostgreSQL pooled URL with TLS (secret).
+   - SUPER_ADMIN_EMAIL — your selected work email.
+   - SUPER_ADMIN_PASSWORD — a strong password, at least 12 characters (secret).
+   - INTEGRATION_API_KEY — optional private integration key (secret). Generate using `openssl rand -hex 32`.
+   Use Functions scope where available. If your plan only offers all scopes, review this broader access before setting any secret. Never place these values in the repo or frontend.
+6. When ready and authorized to deploy, deploy the site. The first API request seeds the first super administrator. Change the initial password in your dashboard after sign-in; changing the environment password does not change an existing user's password.
+7. Staff menu: click the three dots, sign in as Super Administrator, then create at least one receptionist with that person's public Telegram username and private login credentials.
+8. Test the entire workflow with non-sensitive data in a test database before advertising. Verify staff access isolation, Telegram usernames, payment status updates, privacy notice, data retention, backups and relevant advertising requirements. Avoid sharing preview links with real customer data.
+
+Reference: [Supabase PostgreSQL connection methods](https://supabase.com/docs/guides/database/connecting-to-postgres), [Supabase SSL](https://supabase.com/docs/guides/database/psql), [Netlify Functions](https://docs.netlify.com/build/functions/get-started/).
+
+## API
+All endpoints are on the deployed Netlify domain and return JSON. POST endpoints require JSON bodies. Keep credentials and API keys out of public frontend code. Browser staff actions use an HttpOnly SameSite session cookie with a 12-hour expiry. There is no public customer-data API or exposed database credential.
+
+| Method & path | Auth | JSON fields |
+|---|---|---|
+| POST /api/register | Public, throttled | name, email, consent=true |
+| POST /api/login | Staff credentials, throttled | email, password |
+| POST /api/logout | Staff session | {} |
+| GET /api/me | Staff session | — |
+| POST /api/verify | Staff session + assigned customer or super | code |
+| POST /api/payment | Staff session + verified customer | code, status, amount (INR decimal if paid) |
+| POST /api/password | Staff session | current_password, new_password |
+| GET /api/dashboard?page=1&search=&status=all | Super only | — |
+| POST /api/staff-create | Super only | name, email, telegram, password |
+| POST /api/staff-update | Super only | id, name, telegram, active, password (optional) |
+| GET /api/integration-stats | Bearer integration key | — |
+
+The optional integration endpoint only returns aggregate totals; it never returns personal information. Call it from a private backend, not client-side JavaScript:
+```sh
+curl -H "Authorization: Bearer $INTEGRATION_API_KEY" "https://YOUR-NETLIFY-DOMAIN/api/integration-stats"
+```
+GitHub stores source code. The live API and its secrets belong on Netlify, not in a GitHub repository.
+
+## Development and validation
+Use Node.js 22+ and npm.
+```sh
+npm ci
+npm run check
+npm test
+```
+For a full local integration test, apply the Supabase migration to a separate PostgreSQL test database, set the env variables in your local shell and start `netlify dev`. No production deployment is included in this archive.
