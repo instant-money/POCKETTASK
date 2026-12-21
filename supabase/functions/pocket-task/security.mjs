@@ -8,8 +8,23 @@ export const code = () => 'PT-' + randomBytes(6).toString('hex').toUpperCase();
 export const email = v => String(v ?? '').trim().toLowerCase();
 export const validEmail = v => v.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
 export const name = v => String(v ?? '').trim().replace(/\s+/g,' ');
-export const telegram = v => String(v ?? '').trim().replace(/^@/,'');
 export const validTelegram = v => /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(v);
+export function telegram(v) {
+  const raw=String(v ?? '').trim();
+  const legacy=raw.replace(/^@/,'');
+  if(validTelegram(legacy))return legacy;
+  try {
+    const u=new URL(raw);
+    if(u.protocol!=='https:' || !['t.me','telegram.me'].includes(u.hostname.toLowerCase()) || u.username || u.password || u.port || u.hash || u.search)return '';
+    const match=u.pathname.match(/^\/([A-Za-z][A-Za-z0-9_]{4,31})\/?$/);
+    return match?match[1]:'';
+  } catch {return '';}
+}
+export function telegramProfileLink(v) {
+  const username=telegram(v);
+  if(!validTelegram(username))throw Error('Invalid Telegram profile link');
+  return 'https://t.me/'+username;
+}
 export const normalizeCode = v => String(v ?? '').trim().toUpperCase();
 export const validCode = v => /^PT-[A-F0-9]{12}$/.test(v);
 export const validPassword = v => typeof v === 'string' && v.length >= 12 && v.length <= 128;
@@ -30,8 +45,8 @@ export function secureEqual(a,b) {
   return typeof a === 'string' && typeof b === 'string' && timingSafeEqual(Buffer.from(sha(a),'hex'),Buffer.from(sha(b),'hex'));
 }
 export function telegramLink(username, customerCode) {
-  if (!validTelegram(username) || !validCode(customerCode)) throw Error('Invalid Telegram destination');
-  return 'https://t.me/' + username + '?text=' + encodeURIComponent('Hello Pocket Task! My registration code is ' + customerCode + '.');
+  if (!validCode(customerCode)) throw Error('Invalid Telegram destination');
+  return telegramProfileLink(username) + '?text=' + encodeURIComponent('Hello Pocket Task! My registration code is ' + customerCode + '.');
 }
 export function amountPaise(value) {
   const s = String(value ?? '').trim();

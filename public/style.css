@@ -6,3 +6,8 @@
 @media(max-width:900px){.landing{gap:28px;padding:35px 22px 55px}.form-card{padding:28px 22px}.hero h1{font-size:50px}.topbar{padding:16px 23px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard{padding:18px}.dash-heading{align-items:flex-start}.search-input{width:180px}}
 @media(max-width:680px){.topbar{padding:16px 18px}.top-note{display:none}.landing{grid-template-columns:1fr;padding:22px 18px 45px;gap:18px;max-width:480px}.hero{padding:6px 0 10px}.hero h1{font-size:44px;margin:14px 0 8px}.hero .lead{font-size:15px;margin:8px 0}.steps{display:none}.small-pill{font-size:11px}.form-wrap:before{inset:-12px 15px 3px 15px}.form-card{padding:26px 23px}.form-card h2{font-size:25px}.field input{font-size:16px}.card{border-radius:18px}.dashboard{padding:15px}.panel{padding:16px}.dash-heading{flex-direction:column}.dash-identity{text-align:left}.stats{gap:9px}.stat{padding:14px}.stat strong{font-size:21px}.staff-form,.password-form{grid-template-columns:1fr}.search-input{width:100%}.verify-row{display:block}.verify-row button{margin-top:12px;width:100%}.tabs{width:100%}.tab{flex:1;padding:9px}.topbar .brand{font-size:20px}footer{padding:15px 18px;flex-direction:column;gap:6px}}
 @media(prefers-reduced-motion:reduce){*{animation-duration:.001ms!important;transition:none!important}}
+
+/* Full Telegram contact links and separate staff password actions */
+.telegram-link { color: var(--primary, #6657e8); overflow-wrap: anywhere; word-break: break-word; text-decoration: none; }
+.telegram-link:hover { text-decoration: underline; }
+.staff-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:150px; }
