@@ -78,3 +78,9 @@ Netlify must reissue only the Pocket Task session cookie, not Supabase gateway c
 ### Telegram rotation and staff passwords
 
 Paste a public HTTPS profile URL such as https://t.me/username. The server normalizes it to an internal unique username; customers see the full link and go to that profile with a prefilled code. Invite links and unrelated URLs are rejected. A monotonically increasing assignment turn and a transaction advisory lock ensure each active representative receives one registration before the cycle repeats (including concurrent registrations). Staff creation no longer requires a temporary password. A random inaccessible credential is stored until the Super Admin chooses Reset Password, which also revokes the receptionist's previous sessions. Existing customers, links and passwords are preserved.
+
+### Fresh app UI
+
+The new staff form can be opened directly at `/?v=staff-save-3#staff`. HTML and script assets use a new versioned URL with no-store response headers to avoid stale forms. Existing tabs must load the page again to execute updated JavaScript. The direct staff page prompts for login when needed and still enforces the same server-side role access.
+
+The staff form accepts a public Telegram profile link, a t.me/username link without a scheme, or @username; it normalizes all three to HTTPS. Save creates the receptionist and immediately displays the saved row and confirmation, without requiring a password. Password reset remains a separate action. Duplicate email and Telegram link errors are shown inline.

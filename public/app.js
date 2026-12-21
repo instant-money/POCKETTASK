@@ -2,7 +2,7 @@ const app=document.querySelector('#app'), $=(s,r=document)=>r.querySelector(s);
 const money=v=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(Number(v||0)/100);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=v=>v?new Date(v).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'}):'—';
-const telegramProfile=v=>{const raw=String(v??'').trim(),m=raw.match(/^(?:https:\/\/(?:t\.me|telegram\.me)\/|@)?([A-Za-z][A-Za-z0-9_]{4,31})\/?$/i);return m?'https://t.me/'+m[1]:'';};
+const telegramProfile=v=>{const raw=String(v??'').trim(),m=raw.match(/^(?:(?:https?:\/\/)?(?:t\.me|telegram\.me)\/|@)?([A-Za-z][A-Za-z0-9_]{4,31})\/?$/i);return m?'https://t.me/'+m[1]:'';};
 const telegramLabel=v=>{const link=telegramProfile(v);return link?'<a class="telegram-link" href="'+esc(link)+'" rel="noopener noreferrer">'+esc(link)+'</a>':'—';};
 const tag=(s)=>'<span class="tag '+(s==='paid'?'paid':s==='active'?'paid':s==='inactive'?'inactive':'')+'">'+esc(s)+'</span>';
 let state={user:null,tab:'customers',page:1,search:'',filter:'all',verified:null,data:null}, redirectTimer=null,tickTimer=null;
@@ -10,9 +10,10 @@ $('#year').textContent=new Date().getFullYear();
 $('#admin-toggle').addEventListener('click',()=>{const menu=$('#admin-menu'),isHidden=menu.classList.toggle('hidden');$('#admin-toggle').setAttribute('aria-expanded',String(!isHidden));});
 document.addEventListener('click',e=>{if(!e.target.closest('.top-right')){$('#admin-menu').classList.add('hidden');$('#admin-toggle').setAttribute('aria-expanded','false');}});
 async function api(route,method='GET',data){
-  const r=await fetch('/api/'+route,{method,headers:method==='POST'?{'Content-Type':'application/json'}:{},body:method==='POST'?JSON.stringify(data||{}):undefined,credentials:'same-origin'});
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);
+  try{const r=await fetch('/api/'+route,{method,headers:method==='POST'?{'Content-Type':'application/json'}:{},body:method==='POST'?JSON.stringify(data||{}):undefined,credentials:'same-origin',signal:controller.signal}).catch(()=>{throw Error('Connection unavailable. Check your internet and refresh the dashboard before retrying.');});
   let j;try{j=await r.json()}catch{throw Error('Connection unavailable. Please try again.')}
-  if(!r.ok){const err=Error(j.error||'Something went wrong.');err.status=r.status;throw err;}return j;
+  if(!r.ok){const err=Error(j.error||'Something went wrong.');err.status=r.status;throw err;}return j;}finally{clearTimeout(timer);}
 }
 function errorBox(target,message,success=false){target.textContent=message;target.className=success?'notice':'error';}
 function buttonBusy(button,busy,text){button.disabled=busy;if(!button.dataset.label)button.dataset.label=button.textContent;button.textContent=busy?text:button.dataset.label;}
@@ -41,11 +42,11 @@ function showResult(r){
 }
 function login(message=''){
   clearRedirect();app.innerHTML=`<section class="login-layout"><div class="card login-card"><h1>Staff sign in</h1><p class="sub">Sign in to your Pocket Task workspace.</p><form id="login-form"><div class="field"><label for="login-email">Work email</label><input type="email" id="login-email" name="email" autocomplete="username" required></div><div class="field"><label for="login-pass">Password</label><input type="password" id="login-pass" name="password" autocomplete="current-password" required></div><div id="login-error" class="${message?'notice':'hidden'}" role="status">${esc(message)}</div><button class="primary block" type="submit">Sign in →</button></form><a class="back" href="#">← Customer registration</a></div></section>`;
-  $('#login-form').addEventListener('submit',async e=>{e.preventDefault();const f=e.currentTarget,d=new FormData(f),b=$('button',f);buttonBusy(b,true,'Signing in…');try{const r=await api('login','POST',Object.fromEntries(d));state.user=r.user;state.tab=r.user.role==='super'?'customers':'verify';await renderDashboard();}catch(err){errorBox($('#login-error'),err.message);buttonBusy(b,false);}});
+  $('#login-form').addEventListener('submit',async e=>{e.preventDefault();const f=e.currentTarget,d=new FormData(f),b=$('button',f);buttonBusy(b,true,'Signing in…');try{const r=await api('login','POST',Object.fromEntries(d));state.user=r.user;state.tab=r.user.role==='super'?(location.hash==='#staff'?'staff':'customers'):'verify';await renderDashboard();}catch(err){errorBox($('#login-error'),err.message);buttonBusy(b,false);}});
 }
 async function admin(){
   clearRedirect();app.innerHTML='<div class="loading">Opening staff portal…</div>';
-  try{const r=await api('me');state.user=r.user;state.tab=r.user.role==='super'?'customers':'verify';await renderDashboard();}catch{login();}
+  try{const r=await api('me');state.user=r.user;state.tab=r.user.role==='super'?(location.hash==='#staff'?'staff':'customers'):'verify';await renderDashboard();}catch{login();}
 }
 function stats(d){return `<section class="stats"><div class="stat"><span>Total customers</span><strong>${esc(d.total)}</strong></div><div class="stat"><span>Paid</span><strong>${esc(d.paid)}</strong></div><div class="stat"><span>Unpaid</span><strong>${esc(d.unpaid)}</strong></div><div class="stat"><span>Total collected</span><strong>${money(d.collected_paise)}</strong></div></section>`;}
 async function renderDashboard(){
@@ -73,8 +74,8 @@ function showCustomers(){
 function showStaff(edit=null,reset=null,notice=''){
   const d=state.data;
   const form=reset?`<h2>Reset password</h2><p class="sub">Set a new password for ${esc(reset.name)} (${esc(reset.email)}). Previous passwords and login sessions will stop working.</p><form id="reset-form" class="staff-form"><div class="field"><label for="reset-password">New password</label><input type="password" id="reset-password" name="new_password" autocomplete="new-password" minlength="12" maxlength="128" required></div><div class="field"><label for="confirm-password">Confirm new password</label><input type="password" id="confirm-password" name="confirm_password" autocomplete="new-password" minlength="12" maxlength="128" required></div><div class="action-row"><button class="primary" type="submit">Reset Password</button><button type="button" class="secondary" id="cancel-edit">Cancel</button></div></form>`
-    :`<h2>${edit?'Edit receptionist':'Add receptionist'}</h2><p class="sub">Paste the full Telegram profile link. Active receptionists receive customers in turn, one by one.</p><form class="staff-form" id="staff-form"><div class="field"><label for="staff-name">Name</label><input id="staff-name" name="name" required maxlength="100" value="${esc(edit?.name)}"></div><div class="field"><label for="staff-email">Work email</label><input id="staff-email" name="email" type="email" required value="${esc(edit?.email)}" ${edit?'disabled':''}></div><div class="field"><label for="staff-telegram">Telegram link</label><input id="staff-telegram" name="telegram_link" type="url" placeholder="https://t.me/username" required value="${esc(telegramProfile(edit?.telegram))}"></div>${edit?`<label class="consent"><input type="checkbox" name="active" ${edit.active?'checked':''}>Active — included in customer rotation</label>`:''}<div class="action-row"><button class="primary" type="submit">${edit?'Save changes':'Create receptionist'}</button>${edit?'<button type="button" class="secondary" id="cancel-edit">Cancel</button>':''}</div></form>`;
-  $('#dashboard-content').innerHTML=stats(d.stats)+`<section class="card panel">${form}<div id="staff-error" class="${notice?'notice':'hidden'}" role="status">${esc(notice)}</div></section><section class="card panel"><h2>Receptionists & Telegram routing</h2><p class="sub">Every active Telegram link receives one registration before the cycle repeats.</p><div class="table-wrap"><table class="data-table"><thead><tr><th>Representative</th><th>Telegram link</th><th>Status</th><th>Assigned</th><th>Paid customers</th><th>Collected by staff</th><th>Actions</th></tr></thead><tbody>${d.agents.map(a=>`<tr><td><strong>${esc(a.name)}</strong><small>${esc(a.email)}</small></td><td>${telegramLabel(a.telegram)}</td><td>${tag(a.active?'active':'inactive')}</td><td>${a.assigned}</td><td>${a.paid}</td><td>${money(a.collected_paise)}</td><td><div class="staff-actions"><button class="small-button" data-edit="${esc(a.id)}">Edit</button><button class="small-button" data-reset="${esc(a.id)}">Reset Password</button></div></td></tr>`).join('')}</tbody></table>${d.agents.length?'':'<div class="empty">Add your first receptionist to start accepting registrations.</div>'}</div></section>`;
+    :`<h2>${edit?'Edit receptionist':'Add receptionist'}</h2><p class="sub">Paste a public Telegram profile link (https://t.me/username). You can also paste t.me/username or @username. Active receptionists receive customers in turn.</p><form class="staff-form" id="staff-form" novalidate><div class="field"><label for="staff-name">Name</label><input id="staff-name" name="name" required maxlength="100" value="${esc(edit?.name)}"></div><div class="field"><label for="staff-email">Work email</label><input id="staff-email" name="email" type="email" required value="${esc(edit?.email)}" ${edit?'disabled':''}></div><div class="field"><label for="staff-telegram">Telegram Link (URL)</label><input id="staff-telegram" name="telegram_link" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://t.me/username" required value="${esc(telegramProfile(edit?.telegram))}"></div>${edit?`<label class="consent"><input type="checkbox" name="active" ${edit.active?'checked':''}>Active — included in customer rotation</label>`:''}<div class="action-row"><button class="primary" type="submit">${edit?'Save changes':'Add receptionist'}</button>${edit?'<button type="button" class="secondary" id="cancel-edit">Cancel</button>':''}</div></form>`;
+  $('#dashboard-content').innerHTML=stats(d.stats)+`<section class="card panel">${form}<div id="staff-error" class="${notice?'notice':'hidden'}" role="status" aria-live="polite">${esc(notice)}</div></section><section class="card panel"><h2>Receptionists & Telegram routing</h2><p class="sub">Every active Telegram link receives one registration before the cycle repeats.</p><div class="table-wrap"><table class="data-table"><thead><tr><th>Representative</th><th>Telegram link</th><th>Status</th><th>Assigned</th><th>Paid customers</th><th>Collected by staff</th><th>Actions</th></tr></thead><tbody>${d.agents.map(a=>`<tr><td><strong>${esc(a.name)}</strong><small>${esc(a.email)}</small></td><td>${telegramLabel(a.telegram)}</td><td>${tag(a.active?'active':'inactive')}</td><td>${a.assigned}</td><td>${a.paid}</td><td>${money(a.collected_paise)}</td><td><div class="staff-actions"><button class="small-button" data-edit="${esc(a.id)}">Edit</button><button class="small-button" data-reset="${esc(a.id)}">Reset Password</button></div></td></tr>`).join('')}</tbody></table>${d.agents.length?'':'<div class="empty">Add your first receptionist to start accepting registrations.</div>'}</div></section>`;
   if($('#cancel-edit'))$('#cancel-edit').onclick=()=>showStaff();
   document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>showStaff(d.agents.find(a=>a.id===b.dataset.edit)));
   document.querySelectorAll('[data-reset]').forEach(b=>b.onclick=()=>{showStaff(null,d.agents.find(a=>a.id===b.dataset.reset));$('#reset-password').focus();});
@@ -89,19 +90,34 @@ function showStaff(edit=null,reset=null,notice=''){
     return;
   }
   $('#staff-form').onsubmit=async e=>{
-    e.preventDefault();const f=e.currentTarget,b=$('button',f),data=Object.fromEntries(new FormData(f));
+    e.preventDefault();const f=e.currentTarget,b=$('button[type=submit]',f),data=Object.fromEntries(new FormData(f)),status=$('#staff-error');
+    data.name=String(data.name||'').trim().replace(/\s+/g,' ');
+    if(!edit)data.email=String(data.email||'').trim().toLowerCase();
+    data.telegram_link=telegramProfile(data.telegram_link);
+    const invalid=(field,message)=>{errorBox(status,message);$(field,f)?.focus();};
+    if(data.name.length<2||data.name.length>100)return invalid('#staff-name','Enter a name between 2 and 100 characters.');
+    if(!edit&&(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)||data.email.length>254))return invalid('#staff-email','Enter a valid work email, for example name@example.com.');
+    if(!data.telegram_link)return invalid('#staff-telegram','Enter a public Telegram profile link, such as https://t.me/username or @username. Private invite links are not supported.');
+    const others=d.agents.filter(a=>a.id!==edit?.id);
+    if(!edit&&others.some(a=>String(a.email).toLowerCase()===data.email))return invalid('#staff-email','This email is already saved. Use Edit or Reset Password on the existing receptionist.');
+    if(others.some(a=>telegramProfile(a.telegram).toLowerCase()===data.telegram_link.toLowerCase()))return invalid('#staff-telegram','This Telegram link is already saved. Use a different link or edit the existing receptionist.');
     if(edit){data.id=edit.id;data.active=f.active.checked;}
-    buttonBusy(b,true,'Saving…');
-    try{
-      const r=await api(edit?'staff-update':'staff-create','POST',data);
-      await renderDashboard();
-      if(state.tab==='staff'){
-        const created=!edit&&state.data.agents.find(a=>a.id===r.id);
-        if(created){showStaff(null,created,'Receptionist created. Reset the password to enable staff sign-in.');$('#reset-password').focus();}
-        else showStaff(null,null,'Receptionist saved.');
-      }
-    }catch(err){errorBox($('#staff-error'),err.message);buttonBusy(b,false);}
+    buttonBusy(b,true,'Saving…');status.className='hidden';
+    let r;
+    try{r=await api(edit?'staff-update':'staff-create','POST',data);}
+    catch(err){
+      if(err.status===401){state.user=null;return login('Your session expired. Sign in again.');}
+      errorBox(status,err.message);buttonBusy(b,false);return;
+    }
+    // A successful database write is final; a dashboard refresh failure must not imply the save failed.
+    if(state.tab!=='staff'||!f.isConnected)return;
+    const saved=edit?{...edit,name:data.name,telegram:data.telegram_link,active:data.active}:{id:r.id,name:data.name,email:data.email,telegram:data.telegram_link,active:true,assigned:0,paid:0,collected_paise:0};
+    state.data={...d,agents:edit?d.agents.map(a=>a.id===edit.id?saved:a):[...d.agents,saved]};
+    const message=edit?'Receptionist updated successfully.':'Receptionist added successfully! '+data.name+' is now in the Telegram rotation. Use Reset Password in the list to enable staff sign-in.';
+    showStaff(null,null,message);
+    $('#staff-error').scrollIntoView({block:'nearest'});
   };
+
 }
 function showVerify(){
   $('#dashboard-content').innerHTML=`<div class="verify-wrap"><section class="card panel"><h2>Verify customer code</h2><p class="sub">Enter the unique Pocket Task code shared by the customer. ${state.user.role==='agent'?'Only customers assigned to you can be verified.':''}</p><form id="verify-form" class="verify-row"><div class="field"><label for="verify-code">Registration code</label><input id="verify-code" name="code" placeholder="PT-XXXXXXXXXXXX" required autocomplete="off" maxlength="16" value="${esc(state.verified?.code)}"></div><button class="primary" type="submit">Verify code</button></form><div class="hidden" id="verify-error" role="status"></div><div id="detail"></div></section></div>`;
@@ -125,5 +141,5 @@ function showPassword(){
   $('#dashboard-content').innerHTML=`<section class="card panel verify-wrap"><h2>Change password</h2><form id="password-form" class="password-form"><div class="field"><label>Current password</label><input type="password" name="current_password" autocomplete="current-password" required></div><div class="field"><label>New password</label><input type="password" name="new_password" autocomplete="new-password" minlength="12" maxlength="128" required></div><div class="action-row"><button class="primary" type="submit">Update password</button></div></form><div id="password-error" class="hidden" role="status"></div></section>`;
   $('#password-form').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget,b=$('button',f);buttonBusy(b,true,'Updating…');try{await api('password','POST',Object.fromEntries(new FormData(f)));f.reset();errorBox($('#password-error'),'Password updated.',true);}catch(err){errorBox($('#password-error'),err.message);}finally{buttonBusy(b,false);}};
 }
-function route(){if(location.hash==='#admin')admin();else landing();}
+function route(){if(location.hash==='#admin'||location.hash==='#staff')admin();else landing();}
 window.addEventListener('hashchange',route);route();
