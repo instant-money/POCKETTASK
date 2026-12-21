@@ -19,14 +19,14 @@ Payment values are manual records, not a payment gateway or confirmation of bank
 ## Deploy using GitHub, Supabase & Netlify
 
 1. Extract the source and push these files to the intended GitHub repository. Never commit credentials or real customer data. The included .gitignore excludes local env files and dependencies.
-2. Create or select a Supabase PostgreSQL project. Confirm the plan and quota first. In Supabase SQL Editor, apply `supabase/migrations/20261221000100_create_pocket_task.sql` to the intended fresh database. It creates the private `pocket_task` schema, enables RLS on all app tables, and removes browser API roles' access. The browser never connects directly to Supabase.
-3. In Supabase Dashboard click Connect. Select the shared transaction pooler connection string (port 6543), use the actual database password privately, and enable validated TLS (see Supabase's SSL documentation). The backend uses parameterized, unnamed PostgreSQL queries and transactions. No service-role key or publishable key is required in client JavaScript.
+2. Create or select a Supabase PostgreSQL project. Confirm the plan and quota first. In Supabase SQL Editor, apply `supabase/migrations/20261221000100_create_pocket_task.sql` to the intended fresh database. It creates the private `pocket_task` schema, enables RLS on all app tables, and removes browser API roles' access. For a fresh environment also apply `supabase/setup/restricted_runtime.sql` once; it creates a restricted, non-login database role and the hashed integration key table. Privately provision a strong runtime role password and enable login (do not put the password or verifier in source). The browser never connects directly to Supabase.
+3. In Supabase Dashboard click Connect. Select the shared transaction pooler connection string (port 6543), use the restricted `pocket_task_runtime.<project-ref>` username and its actual password privately, and enable validated TLS (see Supabase's SSL documentation). The backend uses parameterized, unnamed PostgreSQL queries and transactions. No service-role key or publishable key is required in client JavaScript.
 4. Connect your GitHub repository to the intended Netlify project via Import from Git. `netlify.toml` sets the public directory and functions path; no frontend build step is required.
 5. In the Netlify environment variables panel, configure these for the server:
    - DATABASE_URL — Supabase PostgreSQL pooled URL with TLS (secret).
    - SUPER_ADMIN_EMAIL — your selected work email.
-   - SUPER_ADMIN_PASSWORD — a strong password, at least 12 characters (secret).
-   - INTEGRATION_API_KEY — optional private integration key (secret). Generate using `openssl rand -hex 32`.
+   - SUPER_ADMIN_PASSWORD — required only for an unseeded database (secret). For an existing seeded Super Admin, omit this value.
+   - Integration API key: generate a random `pt_` key with 64 lowercase hex characters and store only its SHA-256 hash in `pocket_task.integration_keys`. Never store the raw key in code or GitHub.
    Use Functions scope where available. If your plan only offers all scopes, review this broader access before setting any secret. Never place these values in the repo or frontend.
 6. When ready and authorized to deploy, deploy the site. The first API request seeds the first super administrator. Change the initial password in your dashboard after sign-in; changing the environment password does not change an existing user's password.
 7. Staff menu: click the three dots, sign in as Super Administrator, then create at least one receptionist with that person's public Telegram username and private login credentials.
@@ -51,7 +51,7 @@ All endpoints are on the deployed Netlify domain and return JSON. POST endpoints
 | POST /api/staff-update | Super only | id, name, telegram, active, password (optional) |
 | GET /api/integration-stats | Bearer integration key | — |
 
-The optional integration endpoint only returns aggregate totals; it never returns personal information. Call it from a private backend, not client-side JavaScript:
+The optional integration endpoint validates the SHA-256 hash of a live integration key from the database and only returns aggregate totals; it never returns personal information. Deactivate the stored key hash to revoke it. Call it from a private backend, not client-side JavaScript:
 ```sh
 curl -H "Authorization: Bearer $INTEGRATION_API_KEY" "https://YOUR-NETLIFY-DOMAIN/api/integration-stats"
 ```

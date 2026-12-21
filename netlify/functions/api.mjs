@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {db,init,tx,rateLimit} from '../../lib/db.mjs';
-import {sha,token,code,email,validEmail,name,telegram,validTelegram,normalizeCode,validCode,validPassword,validUuid,hashPassword,verifyPassword,secureEqual,telegramLink,amountPaise,safeOrigin} from '../../lib/security.mjs';
+import {sha,token,code,email,validEmail,name,telegram,validTelegram,normalizeCode,validCode,validPassword,validUuid,hashPassword,verifyPassword,telegramLink,amountPaise,safeOrigin} from '../../lib/security.mjs';
 
 export const config = {path:'/api/:route'};
 const COOKIE='pt_session';
@@ -74,8 +74,10 @@ export default async function handler(req,context={}){
       return json({ok:true},200,{'Set-Cookie':cookie(req,'',0)});
     }
     if(route==='integration-stats' && method==='GET'){
-      const key=process.env.INTEGRATION_API_KEY;
-      if(!key||key.length<32||!secureEqual(req.headers.get('authorization')||'', 'Bearer '+key))fail(401,'Invalid integration key.');
+      const match=(req.headers.get('authorization')||'').match(/^Bearer (pt_[a-f0-9]{64})$/);
+      if(!match)fail(401,'Invalid integration key.');
+      const key=await db().query('SELECT 1 FROM pocket_task.integration_keys WHERE key_hash=$1 AND active',[sha(match[1])]);
+      if(!key.rowCount)fail(401,'Invalid integration key.');
       const r=await db().query("SELECT count(*)::int AS customers,count(*) FILTER(WHERE status='paid')::int AS paid,count(*) FILTER(WHERE status='unpaid')::int AS unpaid,coalesce(sum(amount_paise),0)::bigint AS collected_paise FROM pocket_task.customers");
       return json(r.rows[0]);
     }
