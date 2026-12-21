@@ -1,5 +1,6 @@
 import localApi from '../../lib/api.mjs';
 import {safeOrigin} from '../../lib/security.mjs';
+import {sessionCookie} from '../../lib/session-cookie.mjs';
 export const config={path:'/api/:route'};
 
 export default async function handler(req,context={}){
@@ -21,7 +22,9 @@ export default async function handler(req,context={}){
   try{
     const r=await fetch(url,{method:req.method,headers,body,redirect:'error',signal:AbortSignal.timeout(20000)});
     const outgoing=new Headers({'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
-    const cookie=r.headers.get('set-cookie'); if(cookie)outgoing.set('Set-Cookie',cookie);
+    const cookie=sessionCookie(r.headers,route,r.status);
+    if(route==='login' && r.status===200 && !cookie) return json('Sign-in session could not be established. Please try again.',503);
+    if(cookie)outgoing.set('Set-Cookie',cookie);
     return new Response(await r.text(),{status:r.status,headers:outgoing});
   }catch{return json('The service is temporarily unavailable. Please try again later.',503);}
 }

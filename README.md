@@ -69,3 +69,7 @@ For a full local integration test, apply the Supabase migration to a separate Po
 ### Hosted Edge API (no pooler hostname required)
 
 The production deployment can use the Supabase Edge Function located in `supabase/functions/pocket-task`. It obtains the database host from Supabase's automatically provided connection URL, replaces the privileged username/password with the restricted Pocket Task runtime role and credential, and performs all database operations with that restricted role. Netlify forwards same-origin API requests over HTTPS, using a Pocket Task-only credential stored privately in Netlify (`POCKET_TASK_DB_SECRET`). Configure `POCKET_TASK_EDGE_URL` to the deployed Function URL. The published source contains only the SHA-256 credential fingerprint, not the credential; rotate the fingerprint together with the runtime role password and Netlify secret. The main API logic is identical to the local connection mode (`lib/api.mjs`); keep the Edge function copy synchronized on future changes.
+
+### Session cookie handling
+
+Netlify must reissue only the Pocket Task session cookie, not Supabase gateway cookies. The proxy validates the opaque token, creates a host-only HttpOnly/Secure/SameSite=Strict cookie, and clears it at logout. Successful staff logins also reset that account's failed-attempt counter; the IP-based rate limit stays active.
