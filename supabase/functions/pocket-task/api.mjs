@@ -4,6 +4,7 @@ import {sha,token,code,email,validEmail,name,telegram,validTelegram,normalizeCod
 
 export const config = {path:'/api/:route'};
 const COOKIE='pt_session';
+const validStaffPassword=p=>typeof p==='string'&&p.length>=8&&p.length<=128&&p.trim().length>=8;
 const SESSION_SECONDS=60*60*12;
 class HttpError extends Error { constructor(status,message){super(message);this.status=status;} }
 function fail(status,message){throw new HttpError(status,message);}
@@ -17,7 +18,7 @@ async function body(req){
 }
 async function user(req){
   const t=session(req); if(!t || t.length>100)fail(401,'Please sign in.');
-  const r=await db().query('SELECT s.id,s.name,s.email,s.role,s.telegram FROM pocket_task.sessions x JOIN pocket_task.staff s ON s.id=x.staff_id WHERE x.token_hash=$1 AND x.expires_at>now() AND s.active',[sha(t)]);
+  const r=await db().query('SELECT s.id,s.name,s.email,s.role,s.telegram FROM pocket_task.sessions x JOIN pocket_task.staff s ON s.id=x.staff_id WHERE x.token_hash=$1 AND x.expires_at>now() AND s.active AND s.deleted_at IS NULL AND s.password_ready IS DISTINCT FROM false',[sha(t)]);
   if(!r.rowCount)fail(401,'Please sign in.');return r.rows[0];
 }
 function superOnly(u){if(u.role!=='super')fail(403,'Super administrator access required.');}
@@ -42,7 +43,7 @@ export default async function handler(req,context={}){
       if(!await rateLimit('register:'+ipKey(context),12,600))fail(429,'Too many registrations. Try again in a few minutes.');
       const result=await tx(async c=>{
         await c.query('SELECT pg_advisory_xact_lock(491672105)');
-        const a=await c.query("SELECT id,name,telegram FROM pocket_task.staff WHERE role='agent' AND active AND telegram IS NOT NULL ORDER BY assignment_turn ASC, created_at ASC,id ASC LIMIT 1 FOR UPDATE");
+        const a=await c.query("SELECT id,name,telegram FROM pocket_task.staff WHERE role='agent' AND active AND deleted_at IS NULL AND password_ready IS DISTINCT FROM false AND telegram IS NOT NULL ORDER BY assignment_turn ASC, created_at ASC,id ASC LIMIT 1 FOR UPDATE");
         if(!a.rowCount)fail(503,'No representative is available right now. Please try again later.');
         const agent=a.rows[0];
         let customerCode;
@@ -62,13 +63,16 @@ export default async function handler(req,context={}){
       const b=await body(req), e=email(b.email);
       if(!validEmail(e)||typeof b.password!=='string'||b.password.length>128)fail(401,'Invalid email or password.');
       if(!await rateLimit('login-ip:'+ipKey(context),25,900)||!await rateLimit('login-account:'+sha(e),8,900))fail(429,'Too many login attempts. Try again in 15 minutes.');
-      const r=await db().query('SELECT id,name,email,role,telegram,password_hash FROM pocket_task.staff WHERE email=$1 AND active',[e]);
-      const row=r.rows[0];
-      if(!row||!await verifyPassword(b.password,row.password_hash))fail(401,'Invalid email or password.');
-      await db().query('DELETE FROM pocket_task.limits WHERE key=$1',['login-account:'+sha(e)]);
-      const t=token();
-      await db().query("INSERT INTO pocket_task.sessions(token_hash,staff_id,expires_at) VALUES($1,$2,now()+interval '12 hours')",[sha(t),row.id]);
-      const {password_hash,...profile}=row;return json({user:profile},200,{'Set-Cookie':cookie(req,t,SESSION_SECONDS)});
+      return await tx(async c=>{
+        const r=await c.query('SELECT id,name,email,role,telegram,password_hash,active,password_ready FROM pocket_task.staff WHERE lower(email)=$1 AND deleted_at IS NULL FOR UPDATE',[e]);
+        const row=r.rows[0];
+        if(!row||!row.active||row.password_ready===false||!await verifyPassword(b.password,row.password_hash))fail(401,'Sign-in failed. Check your work email and exact password, or ask your administrator to enable the account and reset its password.');
+        await c.query('DELETE FROM pocket_task.limits WHERE key=$1',['login-account:'+sha(e)]);
+        if(row.role==='agent'&&row.password_ready===null)await c.query('UPDATE pocket_task.staff SET password_ready=true WHERE id=$1',[row.id]);
+        const t=token();
+        await c.query("INSERT INTO pocket_task.sessions(token_hash,staff_id,expires_at) VALUES($1,$2,now()+interval '12 hours')",[sha(t),row.id]);
+        const {password_hash,active,password_ready,...profile}=row;return json({user:profile},200,{'Set-Cookie':cookie(req,t,SESSION_SECONDS)});
+      });
     }
     if(route==='logout' && method==='POST'){
       const t=session(req);if(t)await db().query('DELETE FROM pocket_task.sessions WHERE token_hash=$1',[sha(t)]);
@@ -108,7 +112,7 @@ export default async function handler(req,context={}){
       return json({customer:moneyOutput(row)});
     }
     if(route==='password' && method==='POST'){
-      const b=await body(req);if(!validPassword(b.new_password))fail(400,'Use a password with 12–128 characters.');
+      const b=await body(req);if(!(u.role==='agent'?validStaffPassword(b.new_password):validPassword(b.new_password)))fail(400,u.role==='agent'?'Use a password with 8–128 characters.':'Use a password with 12–128 characters.');
       if(!await rateLimit('password:'+u.id,5,900))fail(429,'Try again later.');
       const row=await db().query('SELECT password_hash FROM pocket_task.staff WHERE id=$1',[u.id]);
       if(!await verifyPassword(b.current_password,row.rows[0].password_hash))fail(400,'Current password is incorrect.');
@@ -120,11 +124,11 @@ export default async function handler(req,context={}){
     if(route==='dashboard' && method==='GET'){
       const q=new URL(req.url).searchParams, page=Math.max(1,Math.min(100000,Number(q.get('page'))||1)), search=String(q.get('search')||'').trim().slice(0,100), status=q.get('status')||'all';
       const stats=await db().query("SELECT count(*)::int AS total,count(*) FILTER(WHERE status='paid')::int AS paid,count(*) FILTER(WHERE status='unpaid')::int AS unpaid,coalesce(sum(amount_paise),0)::bigint AS collected_paise,count(*) FILTER(WHERE verified_at IS NOT NULL)::int AS verified FROM pocket_task.customers");
-      const agents=await db().query(`SELECT s.id,s.name,s.email,s.telegram,s.active,s.created_at,
+      const agents=await db().query(`SELECT s.id,s.name,s.email,s.telegram,s.active,s.password_ready,s.created_at,
         (SELECT count(*)::int FROM pocket_task.customers c WHERE c.assigned_to=s.id) AS assigned,
         (SELECT count(*)::int FROM pocket_task.customers c WHERE c.assigned_to=s.id AND c.status='paid') AS paid,
         (SELECT coalesce(sum(amount_paise),0) FROM pocket_task.customers c WHERE c.paid_by=s.id AND c.status='paid') AS collected_paise
-        FROM pocket_task.staff s WHERE s.role='agent' ORDER BY s.created_at DESC`);
+        FROM pocket_task.staff s WHERE s.role='agent' AND s.deleted_at IS NULL ORDER BY s.created_at DESC`);
       const where="WHERE ($1='' OR x.name ILIKE '%'||$1||'%' OR x.email ILIKE '%'||$1||'%' OR x.code ILIKE '%'||$1||'%') AND ($2='all' OR x.status=$2)";
       const params=[search,['paid','unpaid'].includes(status)?status:'all'];
       const customerRows=await db().query(`SELECT x.*, s.name AS agent_name,p.name AS paid_by_name FROM pocket_task.customers x JOIN pocket_task.staff s ON s.id=x.assigned_to LEFT JOIN pocket_task.staff p ON p.id=x.paid_by ${where} ORDER BY x.created_at DESC LIMIT 30 OFFSET $3`,[...params,(page-1)*30]);
@@ -134,38 +138,62 @@ export default async function handler(req,context={}){
     }
     if(route==='staff-create' && method==='POST'){
       const b=await body(req), n=name(b.name),e=email(b.email),tg=telegram(b.telegram_link??b.telegram);
-      if(n.length<2||n.length>100||!validEmail(e)||!validTelegram(tg))fail(400,'Enter valid name, email and Telegram profile link (https://t.me/username).');
-      if(b.password&&!validPassword(b.password))fail(400,'Use a password with 12–128 characters.');
-      // New staff have no known password until the owner sets one.
+      if(n.length<2||n.length>100||!validEmail(e)||!validTelegram(tg))fail(400,'Enter valid name, email and Telegram profile link.');
+      if(b.password&&!validStaffPassword(b.password))fail(400,'Use a password of 8–128 characters (12+ recommended).');
       const pending=!b.password,hash=await hashPassword(b.password||token()),id=randomUUID();
-      try{await db().query("INSERT INTO pocket_task.staff(id,name,email,password_hash,role,telegram) VALUES($1,$2,$3,$4,'agent',$5)",[id,n,e,hash,tg]);}catch(e){if(e.code==='23505')fail(409,'Email or Telegram link is already registered.');throw e;}
-      return json({ok:true,id,password_pending:pending},201);
+      try{await tx(async c=>{
+        await c.query('SELECT pg_advisory_xact_lock(491672105)');
+        await c.query("INSERT INTO pocket_task.staff(id,name,email,password_hash,role,telegram,password_ready) VALUES($1,$2,$3,$4,'agent',$5,$6)",[id,n,e,hash,tg,!pending]);
+      });}catch(e){if(e.code==='23505')fail(409,'Email or Telegram link is already registered.');throw e;}
+      return json({ok:true,id,password_pending:pending,staff:{id,name:n,email:e,telegram:tg,active:true,password_ready:!pending,assigned:0,paid:0,collected_paise:0}},201);
     }
     if(route==='staff-update' && method==='POST'){
-      const b=await body(req);if(!validUuid(b.id))fail(400,'Invalid staff ID.');
-      const tg=telegram(b.telegram_link??b.telegram),n=name(b.name);if(!validTelegram(tg)||n.length<2||n.length>100||typeof b.active!=='boolean')fail(400,'Enter a valid name and Telegram profile link.');
-      if(b.password&&!validPassword(b.password))fail(400,'Use a password of at least 12 characters.');
-      try{await tx(async c=>{
-        const row=await c.query("SELECT id,active FROM pocket_task.staff WHERE id=$1 AND role='agent' FOR UPDATE",[b.id]);if(!row.rowCount)fail(404,'Staff member not found.');
-        const hash=b.password?await hashPassword(b.password):null;
-        await c.query("UPDATE pocket_task.staff SET name=$2,telegram=$3,active=$4,password_hash=coalesce($5,password_hash) WHERE id=$1",[b.id,n,tg,b.active,hash]);
-        if(!b.active||hash)await c.query('DELETE FROM pocket_task.sessions WHERE staff_id=$1',[b.id]);
-      });}catch(e){if(e.code==='23505')fail(409,'Telegram link is already registered.');throw e;}
-      return json({ok:true});
+      const b=await body(req),tg=telegram(b.telegram_link??b.telegram),n=name(b.name);
+      if(!validUuid(b.id)||!validTelegram(tg)||n.length<2||n.length>100||(b.active!==undefined&&typeof b.active!=='boolean'))fail(400,'Enter a valid name and Telegram profile link.');
+      if(b.password&&!validStaffPassword(b.password))fail(400,'Use a password of 8–128 characters.');
+      const hash=b.password?await hashPassword(b.password):null;
+      try{const staff=await tx(async c=>{
+        await c.query('SELECT pg_advisory_xact_lock(491672105)');
+        const row=await c.query("SELECT active FROM pocket_task.staff WHERE id=$1 AND role='agent' AND deleted_at IS NULL FOR UPDATE",[b.id]);if(!row.rowCount)fail(404,'Receptionist not found.');
+        const active=b.active??row.rows[0].active;
+        const r=await c.query("UPDATE pocket_task.staff SET name=$2,telegram=$3,active=$4,password_hash=coalesce($5,password_hash),password_ready=CASE WHEN $5::text IS NOT NULL THEN true ELSE password_ready END WHERE id=$1 RETURNING id,name,email,telegram,active,password_ready",[b.id,n,tg,active,hash]);
+        if(!active||hash)await c.query('DELETE FROM pocket_task.sessions WHERE staff_id=$1',[b.id]);
+        return r.rows[0];
+      });return json({ok:true,staff});}catch(e){if(e.code==='23505')fail(409,'Telegram link is already registered.');throw e;}
+    }
+    if(route==='staff-status' && method==='POST'){
+      const b=await body(req);if(!validUuid(b.id)||typeof b.active!=='boolean')fail(400,'Select a receptionist and status.');
+      const staff=await tx(async c=>{
+        await c.query('SELECT pg_advisory_xact_lock(491672105)');
+        const r=await c.query("UPDATE pocket_task.staff SET active=$2 WHERE id=$1 AND role='agent' AND deleted_at IS NULL RETURNING id,name,email,telegram,active,password_ready",[b.id,b.active]);
+        if(!r.rowCount)fail(404,'Receptionist not found.');
+        if(!b.active)await c.query('DELETE FROM pocket_task.sessions WHERE staff_id=$1',[b.id]);
+        return r.rows[0];
+      });return json({ok:true,staff});
+    }
+    if(route==='staff-delete' && method==='POST'){
+      const b=await body(req);if(!validUuid(b.id))fail(400,'Select a receptionist.');
+      await tx(async c=>{
+        await c.query('SELECT pg_advisory_xact_lock(491672105)');
+        const r=await c.query("SELECT id,email FROM pocket_task.staff WHERE id=$1 AND role='agent' AND deleted_at IS NULL FOR UPDATE",[b.id]);
+        if(!r.rowCount)fail(404,'Receptionist not found.');
+        await c.query("UPDATE pocket_task.staff SET active=false,deleted_at=now(),password_ready=false,email='deleted-'||id::text||'@archive.invalid',telegram=NULL,password_hash='deleted' WHERE id=$1",[b.id]);
+        await c.query('DELETE FROM pocket_task.sessions WHERE staff_id=$1',[b.id]);
+        await c.query('DELETE FROM pocket_task.limits WHERE key=$1',['login-account:'+sha(r.rows[0].email)]);
+      });return json({ok:true,id:b.id});
     }
     if(route==='staff-reset-password' && method==='POST'){
-      const b=await body(req);
-      if(!validUuid(b.id)||!validPassword(b.new_password))fail(400,'Select a receptionist and choose a password with 12–128 characters.');
+      const b=await body(req);if(!validUuid(b.id)||!validStaffPassword(b.new_password))fail(400,'Choose 8–128 characters (12+ recommended).');
       if(!await rateLimit('staff-reset:'+u.id,30,60))fail(429,'Too many resets. Try again shortly.');
       const hash=await hashPassword(b.new_password);
-      await tx(async c=>{
-        const row=await c.query("SELECT email FROM pocket_task.staff WHERE id=$1 AND role='agent' FOR UPDATE",[b.id]);
-        if(!row.rowCount)fail(404,'Receptionist not found.');
-        await c.query('UPDATE pocket_task.staff SET password_hash=$2 WHERE id=$1',[b.id,hash]);
+      const staff=await tx(async c=>{
+        await c.query('SELECT pg_advisory_xact_lock(491672105)');
+        const r=await c.query("UPDATE pocket_task.staff SET password_hash=$2,password_ready=true WHERE id=$1 AND role='agent' AND deleted_at IS NULL RETURNING id,name,email,telegram,active,password_ready",[b.id,hash]);
+        if(!r.rowCount)fail(404,'Receptionist not found.');
         await c.query('DELETE FROM pocket_task.sessions WHERE staff_id=$1',[b.id]);
-        await c.query('DELETE FROM pocket_task.limits WHERE key=$1',['login-account:'+sha(row.rows[0].email)]);
-      });
-      return json({ok:true});
+        await c.query('DELETE FROM pocket_task.limits WHERE key=$1',['login-account:'+sha(r.rows[0].email)]);
+        return r.rows[0];
+      });return json({ok:true,staff});
     }
     fail(404,'Not found.');
   }catch(e){if(e instanceof HttpError)return json({error:e.message},e.status);console.error('Pocket Task backend:',e.code||e.name||'Error');return json({error:'The service is temporarily unavailable. Please try again later.'},503);}

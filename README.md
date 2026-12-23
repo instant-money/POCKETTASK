@@ -81,6 +81,8 @@ Paste a public HTTPS profile URL such as https://t.me/username. The server norma
 
 ### Fresh app UI
 
-The new staff form can be opened directly at `/?v=staff-save-3#staff`. HTML and script assets use a new versioned URL with no-store response headers to avoid stale forms. Existing tabs must load the page again to execute updated JavaScript. The direct staff page prompts for login when needed and still enforces the same server-side role access.
+The new staff form can be opened directly at `/?v=staff-control-4#staff`. HTML and script assets use a new versioned URL with no-store response headers to avoid stale forms. Existing tabs must load the page again to execute updated JavaScript. The direct staff page prompts for login when needed and still enforces the same server-side role access.
 
 The staff form accepts a public Telegram profile link, a t.me/username link without a scheme, or @username; it normalizes all three to HTTPS. Save creates the receptionist and immediately displays the saved row and confirmation, without requiring a password. Password reset remains a separate action. Duplicate email and Telegram link errors are shown inline.
+
+Apply supabase/setup/staff_lifecycle.sql before deploying the updated backend. New staff can set a permanent login password on creation or reset it immediately afterward. Disabled staff cannot sign in or receive new registrations. Delete archives the account, removes its login credentials and Telegram identifier, and preserves customer and payment history. Legacy staff have an unknown password status until sign-in/reset.

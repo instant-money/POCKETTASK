@@ -11,3 +11,5 @@
 .telegram-link { color: var(--primary, #6657e8); overflow-wrap: anywhere; word-break: break-word; text-decoration: none; }
 .telegram-link:hover { text-decoration: underline; }
 .staff-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:150px; }
+
+.password-toggle{display:flex;align-items:center;gap:.45rem;font-size:.8rem;margin-top:.4rem;cursor:pointer}.password-toggle input{width:auto;min-height:auto}.login-setup{border:1px solid #d9dce8;border-radius:12px;padding:12px;margin:4px 0}.login-setup summary{font-weight:650;cursor:pointer;padding:4px 0 8px}.staff-actions{flex-wrap:wrap;min-width:180px}.staff-disable{color:#a15c00!important;border-color:#e8bc75!important}.staff-enable{color:#087340!important;border-color:#8bcba8!important}.staff-delete{color:#b42318!important;border-color:#e7a9a3!important}
